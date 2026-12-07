@@ -206,7 +206,9 @@ async function projectIssues(key) {
   const p = await api(`/rest/api/2/project/${enc(key)}`);
   return issueList(`${p.name} (${p.key})`,
     `project = "${p.key}" AND statusCategory != Done ORDER BY updated DESC`,
-    h('a', { class: 'button', href: `#/create/${p.key}` }, 'New issue'));
+    h('span', { class: 'actions' },
+      h('a', { class: 'button', href: `#/boards/${p.key}` }, 'Boards'),
+      h('a', { class: 'button', href: `#/create/${p.key}` }, 'New issue')));
 }
 
 const jqlString = (s) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
@@ -265,7 +267,7 @@ async function issueView(key) {
     ['Updated', h('span', { title: fmtDate(f.updated) }, ago(f.updated))],
   ];
 
-  return h('article', { class: 'issue' },
+  return h('article', { class: 'issue', 'data-title': `${issue.key}: ${f.summary}` },
     h('div', { class: 'crumbs' },
       h('a', { href: `#/project/${f.project.key}` }, f.project.name), ' / ',
       f.parent && [issueLink(f.parent.key), ' / '],
@@ -608,6 +610,260 @@ async function createView(initialKey) {
 }
 
 // ---------------------------------------------------------------------------
+// Boards: the boards configured in Jira, shown as lanes of cards. Each lane
+// is one of the board's columns, which may cover several statuses. Dragging
+// a card to another lane runs the Jira transition that leads there.
+
+const BOARD_FIELDS = 'summary,status,assignee,issuetype,priority';
+const BOARD_ISSUE_LIMIT = 1000;
+
+// Fetches every page of a paged Jira list, up to `limit` items.
+async function allPages(path, params, key, limit = Infinity) {
+  const items = [];
+  for (;;) {
+    const page = await api(path, { params: { ...params, startAt: items.length, maxResults: 100 } });
+    const batch = page[key] || [];
+    items.push(...batch);
+    const done = !batch.length || page.isLast === true || (page.total != null && items.length >= page.total);
+    if (done) return { items, truncated: false };
+    if (items.length >= limit) return { items, truncated: true };
+  }
+}
+
+async function boardsView(projectKey) {
+  const query = h('input', { type: 'search', placeholder: 'Filter boards by name…', 'aria-label': 'Filter boards by name' });
+  const results = h('div');
+  let timer;
+
+  async function load() {
+    const data = await api('/rest/agile/1.0/board', {
+      params: { maxResults: 50, name: query.value.trim(), projectKeyOrId: projectKey },
+    });
+    results.replaceChildren(
+      data.values.length
+        ? h('table', { class: 'issues' }, h('tbody', {}, data.values.map((b) => h('tr', {},
+          h('td', { class: 'summary' }, h('a', { href: `#/board/${b.id}` }, b.name)),
+          h('td', { class: 'muted nowrap' }, b.location?.displayName || ''),
+          h('td', { class: 'muted' }, b.type)))))
+        : h('p', { class: 'muted' }, 'No boards found.'),
+      !data.isLast && h('p', { class: 'muted' }, 'Showing the first 50; type part of a name to narrow them down.'));
+  }
+  query.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => load().catch((e) => results.replaceChildren(errorBox(e))), 250);
+  });
+
+  await load();
+  return h('section', {},
+    h('h1', {}, projectKey ? `Boards for ${projectKey}` : 'Boards'),
+    h('p', {}, query),
+    results);
+}
+
+// The issues a board shows: for a Scrum board, those in its active sprints;
+// otherwise everything on the board except work finished more than two weeks
+// ago, much as Jira's own Kanban boards hide old finished work.
+async function boardIssues(board) {
+  const path = `/rest/agile/1.0/board/${board.id}`;
+  if (board.type === 'scrum') {
+    const { items: sprints } = await allPages(`${path}/sprint`, { state: 'active' }, 'values');
+    const results = await Promise.all(sprints.map((s) => allPages(`${path}/sprint/${s.id}/issue`,
+      { fields: BOARD_FIELDS }, 'issues', BOARD_ISSUE_LIMIT)));
+    return { sprints, issues: results.flatMap((r) => r.items), truncated: results.some((r) => r.truncated) };
+  }
+  const r = await allPages(`${path}/issue`,
+    { fields: BOARD_FIELDS, jql: 'statusCategory != Done OR updated >= -14d' }, 'issues', BOARD_ISSUE_LIMIT);
+  return { issues: r.items, truncated: r.truncated };
+}
+
+function boardCard(issue) {
+  const f = issue.fields;
+  const avatar = f.assignee?.avatarUrls?.['24x24'];
+  return h('a', { class: 'card', href: `#/issue/${issue.key}`, draggable: 'true' },
+    h('span', { class: 'card-summary' }, f.summary),
+    h('span', { class: 'card-meta' },
+      icon(f.issuetype), icon(f.priority), h('span', { class: 'card-key' }, issue.key),
+      avatar && h('img', { class: 'avatar', src: local(avatar), alt: f.assignee.displayName, title: f.assignee.displayName })));
+}
+
+async function boardView(id) {
+  const [board, config] = await Promise.all([
+    api(`/rest/agile/1.0/board/${enc(id)}`),
+    api(`/rest/agile/1.0/board/${enc(id)}/configuration`),
+  ]);
+  const { issues, sprints, truncated } = await boardIssues(board);
+
+  const lanes = config.columnConfig.columns.map((c) => ({
+    name: c.name,
+    max: c.max,
+    statusIds: new Set(c.statuses.map((s) => s.id)),
+    cards: h('div', { class: 'cards' }),
+    count: h('span', { class: 'lane-count' }),
+  }));
+  const laneFor = (statusId) => lanes.find((l) => l.statusIds.has(statusId));
+  const cards = issues.map((issue) => ({ issue, lane: laneFor(issue.fields.status.id), el: boardCard(issue) }));
+  const offBoard = cards.filter((c) => !c.lane).length;
+  for (const c of cards) c.lane?.cards.append(c.el);
+
+  const messages = h('div');
+  let dragged = null;
+
+  function updateCounts() {
+    for (const l of lanes) {
+      const n = [...l.cards.children].filter((el) => !el.hidden).length;
+      l.count.textContent = l.max ? `${n} / ${l.max}` : String(n);
+      l.count.classList.toggle('over-limit', l.max != null && n > l.max);
+    }
+  }
+
+  async function move(card, lane) {
+    if (card.lane === lane) return;
+    const from = card.lane;
+    const next = card.el.nextSibling;
+    messages.replaceChildren();
+    lane.cards.prepend(card.el);
+    card.el.classList.add('moving');
+    updateCounts();
+    try {
+      const status = await transitionToLane(card.issue.key, lane);
+      if (!status) throw null; // cancelled
+      card.lane = lane;
+      card.issue.fields.status = status;
+    } catch (e) {
+      from.cards.insertBefore(card.el, next);
+      if (e) messages.replaceChildren(errorBox(e));
+    } finally {
+      card.el.classList.remove('moving');
+      updateCounts();
+    }
+  }
+
+  for (const c of cards) {
+    c.el.addEventListener('dragstart', (e) => {
+      dragged = c;
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', c.issue.key);
+      c.el.classList.add('dragging');
+    });
+    c.el.addEventListener('dragend', () => {
+      dragged = null;
+      c.el.classList.remove('dragging');
+    });
+  }
+
+  const laneEls = lanes.map((lane) => {
+    const el = h('section', { class: 'lane' },
+      h('header', {}, h('span', {}, lane.name), lane.count),
+      lane.cards);
+    el.addEventListener('dragover', (e) => {
+      if (!dragged) return;
+      e.preventDefault(); // allows the drop
+      el.classList.add('over');
+    });
+    el.addEventListener('dragleave', (e) => {
+      if (!el.contains(e.relatedTarget)) el.classList.remove('over');
+    });
+    el.addEventListener('drop', (e) => {
+      e.preventDefault();
+      el.classList.remove('over');
+      if (dragged) move(dragged, lane);
+    });
+    return el;
+  });
+
+  // Quick filters, applied in the browser.
+  const mine = h('input', { type: 'checkbox', id: 'board-mine' });
+  const text = h('input', { type: 'search', placeholder: 'Filter cards…', 'aria-label': 'Filter cards' });
+  function applyFilter() {
+    const q = text.value.trim().toLowerCase();
+    for (const c of cards) {
+      const f = c.issue.fields;
+      const haystack = `${c.issue.key} ${f.summary} ${f.assignee?.displayName || ''}`.toLowerCase();
+      c.el.hidden = (mine.checked && f.assignee?.accountId !== me.accountId) || (q !== '' && !haystack.includes(q));
+    }
+    updateCounts();
+  }
+  mine.addEventListener('change', applyFilter);
+  text.addEventListener('input', applyFilter);
+  updateCounts();
+
+  const project = board.location?.projectKey;
+  return h('section', {},
+    h('div', { class: 'list-head' },
+      h('h1', {}, board.name),
+      h('span', { class: 'muted' }, board.type),
+      h('span', { class: 'actions' },
+        project && h('a', { class: 'button', href: `#/boards/${project}` }, 'Other boards'),
+        h('a', { class: 'button', href: jiraLink(`/secure/RapidBoard.jspa?rapidView=${board.id}`), target: '_blank', rel: 'noopener noreferrer' }, 'Open in Jira ↗'))),
+    sprints && h('p', { class: 'muted' }, sprints.length
+      ? `Active sprint${sprints.length > 1 ? 's' : ''}: ${sprints.map((s) => s.name).join(', ')}`
+      : 'This board has no active sprint.'),
+    h('div', { class: 'row board-filters' }, text, h('label', { for: 'board-mine' }, mine, ' Only my issues')),
+    truncated && h('p', { class: 'muted' }, `Showing only the first ${BOARD_ISSUE_LIMIT} issues.`),
+    offBoard > 0 && h('p', { class: 'muted' }, `${offBoard} ${offBoard === 1 ? 'issue is' : 'issues are'} in statuses that have no column on this board.`),
+    messages,
+    h('div', { class: 'board' }, laneEls));
+}
+
+// Runs the transition that takes an issue into one of a lane's statuses, and
+// returns the new status, or null if the user cancelled. If several
+// transitions lead there, or the transition needs fields filled in, the user
+// is asked.
+async function transitionToLane(key, lane) {
+  const { transitions } = await api(`/rest/api/2/issue/${enc(key)}/transitions`, { params: { expand: 'transitions.fields' } });
+  const candidates = transitions.filter((t) => lane.statusIds.has(t.to?.id));
+  if (!candidates.length) {
+    throw new Error(`${key} cannot be moved to “${lane.name}” from its current status.`);
+  }
+  const needsFields = (t) => Object.values(t.fields || {}).some((m) => m.required);
+  const choice = candidates.length === 1 && !needsFields(candidates[0])
+    ? { transition: candidates[0], fields: {} }
+    : await transitionDialog(key, lane.name, candidates);
+  if (!choice) return null;
+
+  await api(`/rest/api/2/issue/${enc(key)}/transitions`, {
+    method: 'POST',
+    body: { transition: { id: choice.transition.id }, ...(Object.keys(choice.fields).length ? { fields: choice.fields } : {}) },
+  });
+  return choice.transition.to;
+}
+
+// A modal dialog choosing between transitions and filling in their required
+// fields. Resolves to { transition, fields }, or null if cancelled.
+function transitionDialog(key, laneName, candidates) {
+  return new Promise((resolve) => {
+    let result = null;
+    let inputs = [];
+    const select = h('select', { id: 'dialog-transition' },
+      candidates.map((t) => h('option', { value: t.id }, t.name === t.to?.name ? t.name : `${t.name} → ${t.to?.name}`)));
+    const fieldsBox = h('div');
+    const chosen = () => candidates.find((t) => t.id === select.value);
+    const showFields = () => {
+      inputs = Object.entries(chosen().fields || {}).filter(([, m]) => m.required).map(([id, m]) => fieldInput(id, m));
+      fieldsBox.replaceChildren(...inputs.map((i) => i.el));
+    };
+    select.addEventListener('change', showFields);
+    showFields();
+
+    const dialog = h('dialog', { class: 'dialog' },
+      // A form with method "dialog" closes the dialog when submitted.
+      h('form', { method: 'dialog', onsubmit: () => { result = { transition: chosen(), fields: collect(inputs) }; } },
+        h('h2', {}, `Move ${key} to “${laneName}”`),
+        candidates.length > 1 && h('div', { class: 'field' }, h('label', { for: 'dialog-transition' }, 'Transition'), select),
+        fieldsBox,
+        h('div', { class: 'row' },
+          h('button', { type: 'submit', class: 'primary' }, 'Move'),
+          h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'))));
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      resolve(result);
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Credentials
 
 function settingsView() {
@@ -629,7 +885,7 @@ function settingsView() {
     },
   }, 'Sign out');
 
-  return h('section', { class: 'settings' },
+  return h('section', { class: 'settings', 'data-title': status.configured ? 'Settings' : 'Sign in' },
     h('h1', {}, status.configured ? 'Settings' : 'Welcome to Jirazilla'),
     me && h('p', {}, 'Signed in to ', status.baseUrl, ' as ', person(me), ' (', status.email, ').'),
     status.configured && !me && h('p', { class: 'error' }, 'Could not sign in to Jira with the saved API token. It may have been revoked, or Jira may be unreachable; if it was revoked, enter a new one.'),
@@ -662,6 +918,8 @@ const routes = [
   [/^search\/(.+)$/, (q) => search(decodeURIComponent(q))],
   [/^issue\/([^/]+)$/, (key) => issueView(decodeURIComponent(key).toUpperCase())],
   [/^create(?:\/([^/]+))?$/, (key) => createView(key && decodeURIComponent(key))],
+  [/^boards(?:\/([^/]+))?$/, (key) => boardsView(key && decodeURIComponent(key))],
+  [/^board\/(\d+)$/, boardView],
   [/^settings$/, settingsView],
 ];
 
@@ -674,15 +932,23 @@ async function route() {
     return;
   }
   const n = ++renderCount;
+  app.classList.toggle('wide', path.startsWith('board/')); // boards use the full window width
   const found = routes.find(([re]) => re.test(path));
   app.replaceChildren(h('p', { class: 'muted' }, 'Loading…'));
   let content;
+  let pageTitle;
   try {
-    content = found ? await found[1](...path.match(found[0]).slice(1)) : h('p', {}, 'No such page.');
+    content = found ? await found[1](...path.match(found[0]).slice(1)) : h('h1', {}, 'No such page');
+    // A view may name itself with a data-title attribute; otherwise its
+    // main heading does.
+    pageTitle = content.dataset.title || content.querySelector('h1')?.textContent || content.textContent;
   } catch (e) {
     content = errorBox(e);
+    pageTitle = 'Error';
   }
-  if (n === renderCount) app.replaceChildren(content); // unless the user has since moved on
+  if (n !== renderCount) return; // the user has since moved on
+  app.replaceChildren(content);
+  document.title = pageTitle ? `${pageTitle} – Jirazilla` : 'Jirazilla';
 }
 
 const ISSUE_KEY = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;

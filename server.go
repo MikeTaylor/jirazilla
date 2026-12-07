@@ -88,11 +88,13 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /api/logout", s.handleLogout)
 	mux.HandleFunc("GET /browse/{key}", s.handleBrowse)
 
-	// Jira's REST API, plus the read-only paths that Jira's rendered HTML
-	// refers to: attachments, thumbnails, avatars and icons. Because these are
-	// served at the same paths as on Jira, relative links in that HTML work.
+	// Jira's REST API and its boards ("agile") API, plus the read-only paths
+	// that Jira's rendered HTML refers to: attachments, thumbnails, avatars
+	// and icons. Because these are served at the same paths as on Jira,
+	// relative links in that HTML work.
 	mux.Handle("/rest/api/2/", proxy)
 	mux.Handle("/rest/api/3/", proxy)
+	mux.Handle("/rest/agile/1.0/", proxy)
 	mux.Handle("GET /secure/", proxy)
 	mux.Handle("GET /images/", proxy)
 

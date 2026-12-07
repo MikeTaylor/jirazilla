@@ -161,18 +161,22 @@ func TestProxyCleansResponses(t *testing.T) {
 
 func TestOnlyJiraContentIsProxied(t *testing.T) {
 	_, h, jira := newTestServer(t, &goodCreds)
-	for _, req := range []*http.Request{
-		httptest.NewRequest("GET", "/rest/auth/1/session", nil),
-		httptest.NewRequest("GET", "/secure/admin/ViewApplicationProperties.jspa", nil), // GET only, below
-		jiraWrite("POST", "/secure/attachment/1/a.png", ""),
-		jiraWrite("DELETE", "/images/icon.png", ""),
+	for _, tc := range []struct {
+		req  *http.Request
+		want bool
+	}{
+		{httptest.NewRequest("GET", "/rest/agile/1.0/board/12/configuration", nil), true},
+		{jiraWrite("POST", "/rest/api/2/issue/X-1/transitions", `{}`), true},
+		{httptest.NewRequest("GET", "/secure/attachment/1/a.png", nil), true},
+		{httptest.NewRequest("GET", "/rest/auth/1/session", nil), false},
+		{httptest.NewRequest("GET", "/rest/agile/1.1/board", nil), false},
+		{jiraWrite("POST", "/secure/attachment/1/a.png", ""), false},
+		{jiraWrite("DELETE", "/images/icon.png", ""), false},
 	} {
 		jira.hits = 0
-		rr := do(h, req)
-		proxied := jira.hits > 0
-		wantProxied := req.Method == "GET" && strings.HasPrefix(req.URL.Path, "/secure/")
-		if proxied != wantProxied {
-			t.Errorf("%s %s: proxied = %v, want %v (status %d)", req.Method, req.URL.Path, proxied, wantProxied, rr.Code)
+		rr := do(h, tc.req)
+		if proxied := jira.hits > 0; proxied != tc.want {
+			t.Errorf("%s %s: proxied = %v, want %v (status %d)", tc.req.Method, tc.req.URL.Path, proxied, tc.want, rr.Code)
 		}
 	}
 }

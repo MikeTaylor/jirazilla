@@ -114,8 +114,8 @@ button.link { background: none; border: none; padding: 2px 0; color: var(--link)
 
 /* Issue lists */
 
-.list-head { display: flex; align-items: baseline; gap: 12px; }
-.list-head .button { margin-left: auto; }
+.list-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.list-head .actions { margin-left: auto; display: flex; gap: 8px; }
 .jql { margin: 0 0 16px; color: var(--muted); }
 
 table.issues { width: 100%; border-collapse: collapse; border: 1px solid var(--border); border-radius: 6px; }
@@ -186,6 +186,62 @@ td.summary a { color: var(--fg); font-weight: 500; }
 }
 .mention-list li { padding: 6px 12px; cursor: pointer; }
 .mention-list li.active, .mention-list li:hover { background: var(--bg-subtle); }
+
+/* Boards */
+
+main.wide { max-width: none; }
+.board-filters { margin: 8px 0 16px; }
+.board-filters label { font-weight: normal; }
+
+.board { display: flex; gap: 12px; align-items: flex-start; overflow-x: auto; padding-bottom: 12px; }
+.lane {
+  flex: 0 0 272px;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 230px);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.lane.over { outline: 2px dashed var(--link); outline-offset: -2px; }
+.lane header {
+  display: flex;
+  justify-content: space-between;
+  padding: 8px 12px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+.lane-count.over-limit { color: var(--error); }
+.cards { display: flex; flex-direction: column; gap: 8px; min-height: 48px; padding: 0 8px 8px; overflow-y: auto; }
+
+.card {
+  display: block;
+  padding: 8px 10px;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: grab;
+}
+.card[hidden] { display: none; }
+.card:hover { text-decoration: none; border-color: var(--link); }
+.card.dragging { opacity: 0.4; }
+.card.moving { opacity: 0.6; cursor: progress; }
+.card-summary { display: block; margin-bottom: 6px; overflow-wrap: anywhere; }
+.card-meta { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.card-meta .avatar { margin: 0 0 0 auto; }
+
+.dialog {
+  min-width: 360px;
+  padding: 16px 20px;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.dialog::backdrop { background: rgba(0, 0, 0, 0.4); }
 
 /* Jira's rendered HTML */
 

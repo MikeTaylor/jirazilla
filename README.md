@@ -8,8 +8,11 @@ It covers the everyday things:
 * your open issues, and any project's open issues;
 * searching, by text, by JQL, or by typing an issue key;
 * reading an issue with **all** its comments on one page;
-* commenting, changing status, and assigning (including "Assign to me");
-* creating issues.
+* commenting (with `@name` mentions), changing status, and assigning
+  (including "Assign to me");
+* creating issues;
+* the boards set up in Jira, as lanes of cards: drag a card to another lane
+  to change its status.
 
 Anything else, such as editing fields, is a click away in Jira itself: each
 issue page links to it.
