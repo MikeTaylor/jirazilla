@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jirazilla</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#/">Jirazilla</a>
+    <nav>
+      <a href="#/">My issues</a>
+      <form id="project-form">
+        <input id="project-input" list="project-list" placeholder="Project…" aria-label="Go to project" autocomplete="off">
+        <datalist id="project-list"></datalist>
+      </form>
+      <a href="#/create">New issue</a>
+    </nav>
+    <form id="search-form" role="search">
+      <input id="search-input" type="search" placeholder="Search text, JQL or an issue key" aria-label="Search">
+    </form>
+    <div id="user"></div>
+  </header>
+  <main id="app"></main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

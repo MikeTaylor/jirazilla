@@ -1,0 +1,33 @@
+# Converted from mod-cyclops's golangci-lint v1 configuration.
+version: "2"
+
+run:
+  tests: true
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet       # including shadow, enabled below
+    - ineffassign
+    - staticcheck # in v2, also covers what gosimple did
+    - unused
+  settings:
+    errcheck:
+      check-type-assertions: true
+      check-blank: false
+    govet:
+      enable:
+        - shadow
+    staticcheck:
+      checks:
+        - all
+
+formatters:
+  enable:
+    - gofmt
+
+output:
+  formats:
+    text:
+      path: stdout
