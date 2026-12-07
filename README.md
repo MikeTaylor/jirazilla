@@ -86,3 +86,10 @@ JavaScript with no build step, built into the binary.
     make dist     # build binaries for macOS, Linux and Windows in dist/
 
 Requires Go 1.26 or later.
+
+
+## Author
+
+Mike Taylor <mike@indexdata.com> takes responsibility for this code, but it was pretty much all vibe-coded in Claude. I said I'd never do this, and I wouldn't for production code. I made this purely for my own sanity, after the most recent changes to Jira's own already-terrible Web UI meant that it hides the most recent comments on issues, which are obviously _the reason I wanted to look at the issue_. Sheesh. Look what you made me do, Jira.
+
+
