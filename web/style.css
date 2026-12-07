@@ -167,6 +167,26 @@ td.summary a { color: var(--fg); font-weight: 500; }
 .comment .jira-html { padding: 4px 12px; }
 .comment-form button { margin-top: 8px; }
 
+.mention-wrap { position: relative; }
+.mention-list {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 10;
+  min-width: 260px;
+  max-height: 300px;
+  overflow-y: auto;
+  margin: 2px 0 0;
+  padding: 4px 0;
+  list-style: none;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
+}
+.mention-list li { padding: 6px 12px; cursor: pointer; }
+.mention-list li.active, .mention-list li:hover { background: var(--bg-subtle); }
+
 /* Jira's rendered HTML */
 
 .jira-html { overflow-wrap: anywhere; }

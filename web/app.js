@@ -298,14 +298,109 @@ function commentView(c) {
 }
 
 function commentForm(key) {
-  const text = h('textarea', { rows: 5, required: true, placeholder: 'Add a comment (Jira wiki markup: *bold*, _italic_, {code}…{code})' });
+  const text = h('textarea', {
+    rows: 5,
+    required: true,
+    placeholder: 'Add a comment: @name to mention someone; Jira wiki markup such as *bold*, _italic_, {code}…{code}',
+  });
+  const mentions = mentionBox(text, key);
   return h('form', {
     class: 'comment-form',
     onsubmit: submitting(async () => {
-      await api(`/rest/api/2/issue/${enc(key)}/comment`, { method: 'POST', body: { body: text.value } });
+      await api(`/rest/api/2/issue/${enc(key)}/comment`, { method: 'POST', body: { body: mentions.toMarkup(text.value) } });
       route();
     }),
-  }, text, h('div', {}, h('button', { type: 'submit' }, 'Comment')));
+  }, mentions.el, h('div', {}, h('button', { type: 'submit' }, 'Comment')));
+}
+
+// Offers people to mention while "@partialname" is being typed in a textarea,
+// choosing from those who can see the issue. A chosen person appears in the
+// text as "@Display Name"; toMarkup() turns those into the
+// "[~accountid:…]" form that Jira's wiki markup uses for mentions.
+function mentionBox(textarea, issueKey) {
+  const list = h('ul', { class: 'mention-list', role: 'listbox', hidden: true });
+  const chosen = new Map(); // "@Display Name" → accountId
+  let users = [];
+  let active = 0;   // index of the highlighted suggestion
+  let start = -1;   // position of the "@" being completed
+  let timer;
+  let searchCount = 0;
+
+  function close() {
+    clearTimeout(timer);
+    users = [];
+    start = -1;
+    list.hidden = true;
+  }
+
+  function render() {
+    list.replaceChildren(...users.map((u, i) => h('li', {
+      role: 'option',
+      class: i === active ? 'active' : null,
+      'aria-selected': String(i === active),
+      // mousedown rather than click, and default prevented, so the
+      // textarea keeps focus and does not close the list first.
+      onmousedown: (e) => { e.preventDefault(); pick(i); },
+    }, person(u))));
+    list.hidden = users.length === 0;
+  }
+
+  function pick(i) {
+    const label = `@${users[i].displayName}`;
+    chosen.set(label, users[i].accountId);
+    textarea.setRangeText(`${label} `, start, textarea.selectionStart, 'end');
+    close();
+    textarea.focus();
+  }
+
+  textarea.addEventListener('input', () => {
+    const before = textarea.value.slice(0, textarea.selectionStart);
+    const m = before.match(/(?:^|[\s(])@([^\s@]{1,40})$/);
+    clearTimeout(timer);
+    if (!m) {
+      close();
+      return;
+    }
+    start = before.length - m[1].length - 1;
+    const n = ++searchCount;
+    timer = setTimeout(async () => {
+      try {
+        const found = await api('/rest/api/2/user/viewissue/search', { params: { issueKey, query: m[1], maxResults: 8 } });
+        if (n !== searchCount) return; // superseded by later typing
+        // People only: not deactivated accounts or apps and bots.
+        users = found.filter((u) => u.active !== false && (!u.accountType || u.accountType === 'atlassian'));
+        active = 0;
+        render();
+      } catch {
+        if (n === searchCount) close();
+      }
+    }, 200);
+  });
+
+  textarea.addEventListener('keydown', (e) => {
+    if (list.hidden) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      active = (active + (e.key === 'ArrowDown' ? 1 : users.length - 1)) % users.length;
+      render();
+    } else if (e.key === 'Enter' || e.key === 'Tab') {
+      e.preventDefault();
+      pick(active);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      close();
+    }
+  });
+  textarea.addEventListener('blur', close);
+
+  function toMarkup(text) {
+    // Longest names first, so that "@Ann Smithers" is not taken for
+    // "@Ann Smith" followed by "ers".
+    const labels = [...chosen.keys()].sort((a, b) => b.length - a.length);
+    return labels.reduce((t, label) => t.split(label).join(`[~accountid:${chosen.get(label)}]`), text);
+  }
+
+  return { el: h('div', { class: 'mention-wrap' }, textarea, list), toMarkup };
 }
 
 // Moving an issue to another status. Some transitions require fields to be
