@@ -14,14 +14,14 @@ import { marked } from './marked.esm.js';
 // account IDs. They are swapped for placeholders before parsing, so that
 // names are not mistaken for Markdown (e.g. "@Ann_Smith_"), and become ADF
 // mention nodes afterwards.
-const PLACEHOLDER = /(\d+)/g;
+const PLACEHOLDER = /\uE000(\d+)\uE001/g;
 
 export function markdownToADF(text, mentions = new Map()) {
   const people = [];
   // Longest names first, so that "@Ann Smithers" is not taken for
   // "@Ann Smith" followed by "ers".
   for (const label of [...mentions.keys()].sort((a, b) => b.length - a.length)) {
-    text = text.split(label).join(`${people.length}`);
+    text = text.split(label).join(`\uE000${people.length}\uE001`);
     people.push({ label, id: mentions.get(label) });
   }
   const restore = (s) => s.replace(PLACEHOLDER, (_, i) => people[i].label);
@@ -41,7 +41,7 @@ export function markdownToADF(text, mentions = new Map()) {
   const withMark = (marks, mark) => (marks.some((m) => m.type === mark.type) ? marks : [...marks, mark]);
 
   function inline(tokens = [], marks = []) {
-    return tokens.flatMap((t) => {
+    return mergeText(tokens.flatMap((t) => {
       switch (t.type) {
         case 'text':
           return t.tokens ? inline(t.tokens, marks) : textNodes(t.text, marks);
@@ -69,7 +69,22 @@ export function markdownToADF(text, mentions = new Map()) {
         default:
           return textNodes(t.raw || t.text || '', marks);
       }
-    });
+    }));
+  }
+
+  // Joins adjacent text with the same formatting, which the parser may give
+  // in pieces (e.g. around a backslash escape).
+  function mergeText(nodes) {
+    const out = [];
+    for (const n of nodes) {
+      const prev = out[out.length - 1];
+      if (n.type === 'text' && prev?.type === 'text' && JSON.stringify(prev.marks) === JSON.stringify(n.marks)) {
+        out[out.length - 1] = { ...prev, text: prev.text + n.text };
+      } else {
+        out.push(n);
+      }
+    }
+    return out;
   }
 
   const paragraph = (content) => ({ type: 'paragraph', ...(content.length ? { content } : {}) });
@@ -143,4 +158,147 @@ export function markdownToADF(text, mentions = new Map()) {
 
   const content = blocks(marked.lexer(text, { gfm: true, breaks: true }));
   return { type: 'doc', version: 1, content: content.length ? content : [paragraph([])] };
+}
+
+// ---------------------------------------------------------------------------
+// The reverse: ADF to Markdown, so that an existing comment can be edited.
+// Returns { text, mentions, unsupported }: the Markdown, a map from the
+// "@Display Name" labels in it to account IDs (as markdownToADF() takes), and
+// the types of any nodes that Markdown cannot express, such as images or
+// panels, which would be lost if the text were saved back. Formatting that
+// Markdown lacks, such as underlining or text colour, is dropped.
+
+const MARK_ORDER = ['link', 'strong', 'em', 'strike'];
+const OPEN = { strong: '**', em: '*', strike: '~~' };
+
+export function adfToMarkdown(doc) {
+  const mentions = new Map();
+  const unsupported = new Set();
+
+  // Backslash-escapes what Markdown would otherwise take as formatting.
+  // Underscores within words are left alone, as Markdown ignores those.
+  const escapeText = (s) => s
+    .replace(/[\\`*[\]~]/g, '\\$&')
+    .replace(/(^|[^\p{L}\p{N}])_|_(?=[^\p{L}\p{N}]|$)/gu, (m) => m.replace('_', '\\_'));
+
+  const codeSpan = (s) => {
+    const longest = Math.max(0, ...(s.match(/`+/g) || []).map((r) => r.length));
+    const fence = '`'.repeat(longest + 1);
+    const pad = s.startsWith('`') || s.endsWith('`') ? ' ' : '';
+    return `${fence}${pad}${s}${pad}${fence}`;
+  };
+
+  const markKey = (m) => (m.type === 'link' ? `link ${m.attrs?.href}` : m.type);
+  const opener = (key) => (key.startsWith('link ') ? '[' : OPEN[key]);
+  const closer = (key) => (key.startsWith('link ') ? `](${key.slice(5).replace(/[()\s]/g, encodeURIComponent)})` : OPEN[key]);
+
+  // Inline content. Marks are opened and closed around runs of text rather
+  // than each piece, and whitespace is kept outside them, as Markdown needs.
+  function inline(nodes = []) {
+    let out = '';
+    let open = []; // keys of the open marks, outermost first
+    let pending = ''; // whitespace held back until the marks around it are known
+
+    function setMarks(keys) {
+      let keep = 0;
+      while (keep < open.length && keep < keys.length && open[keep] === keys[keep]) keep++;
+      for (let i = open.length - 1; i >= keep; i--) out += closer(open[i]);
+      out += pending;
+      pending = '';
+      for (const k of keys.slice(keep)) out += opener(k);
+      open = keys;
+    }
+
+    for (const n of nodes) {
+      if (n.type === 'text') {
+        const marks = (n.marks || []).filter((m) => MARK_ORDER.includes(m.type) || m.type === 'code');
+        const isCode = marks.some((m) => m.type === 'code');
+        const keys = marks.filter((m) => m.type !== 'code')
+          .sort((a, b) => MARK_ORDER.indexOf(a.type) - MARK_ORDER.indexOf(b.type))
+          .map(markKey);
+        const [, lead, core, trail] = n.text.match(/^(\s*)([\s\S]*?)(\s*)$/);
+        if (!core) {
+          pending += n.text;
+          continue;
+        }
+        pending += lead;
+        setMarks(keys);
+        out += isCode ? codeSpan(core) : escapeText(core);
+        pending = trail;
+      } else if (n.type === 'hardBreak') {
+        setMarks([]);
+        out += '\n';
+      } else if (n.type === 'mention') {
+        const label = (n.attrs.text || '').startsWith('@') ? n.attrs.text : `@${n.attrs.text || n.attrs.id}`;
+        mentions.set(label, n.attrs.id);
+        setMarks([]);
+        out += label;
+      } else if (n.type === 'inlineCard') {
+        setMarks([]);
+        out += n.attrs?.url || '';
+      } else if (n.type === 'emoji') {
+        setMarks([]);
+        out += n.attrs?.text || n.attrs?.shortName || '';
+      } else {
+        unsupported.add(n.type);
+      }
+    }
+    setMarks([]);
+    return out + pending;
+  }
+
+  // Lines that would start a heading, list, quote, etc. are escaped.
+  const escapeLineStarts = (s) => s.replace(/^([ \t]*)(#{1,6}(?=\s|$)|>|[-+](?=\s)|(\d+)([.)])(?=\s)|=+[ \t]*$)/gm,
+    (_, sp, m, digits, punct) => (digits ? `${sp}${digits}\\${punct}` : `${sp}\\${m}`));
+
+  const indent = (s, first, rest) => s.split('\n').map((l, i) => (l ? (i ? rest : first) + l : l)).join('\n');
+
+  function block(n) {
+    switch (n.type) {
+      case 'paragraph':
+        return escapeLineStarts(inline(n.content));
+      case 'heading':
+        return `${'#'.repeat(n.attrs?.level || 1)} ${inline(n.content).replace(/\n/g, ' ')}`;
+      case 'codeBlock': {
+        const code = (n.content || []).map((t) => t.text || '').join('');
+        const longest = Math.max(0, ...(code.match(/^`{3,}/gm) || []).map((r) => r.length));
+        const fence = '`'.repeat(Math.max(3, longest + 1));
+        return `${fence}${n.attrs?.language || ''}\n${code}\n${fence}`;
+      }
+      case 'blockquote':
+        return blocks(n.content).split('\n').map((l) => (l ? `> ${l}` : '>')).join('\n');
+      case 'bulletList':
+      case 'orderedList': {
+        let number = n.attrs?.order ?? 1;
+        const items = (n.content || []).map((item) => {
+          const marker = n.type === 'bulletList' ? '- ' : `${number++}. `;
+          const body = (item.content || []).map(block).join(item.content?.length > 1 && isLoose(item) ? '\n\n' : '\n');
+          return indent(body, marker, ' '.repeat(marker.length));
+        });
+        return items.join('\n');
+      }
+      case 'rule':
+        return '---';
+      case 'table': {
+        const rows = (n.content || []).map((r) => (r.content || []).map((c) => (c.content || [])
+          .map((b) => (b.type === 'paragraph' ? inline(b.content) : (unsupported.add(`${b.type} in a table`), '')))
+          .join(' ').replace(/\n/g, ' ').replace(/\|/g, '\\|')));
+        if (!rows.length) return '';
+        const width = Math.max(...rows.map((r) => r.length));
+        const line = (r) => `| ${[...r, ...Array(width - r.length).fill('')].join(' | ')} |`;
+        return [line(rows[0]), line(Array(width).fill('---')), ...rows.slice(1).map(line)].join('\n');
+      }
+      default:
+        unsupported.add(n.type);
+        return '';
+    }
+  }
+
+  // A list item whose content is more than a paragraph and its sub-lists
+  // needs blank lines between its parts.
+  const isLoose = (item) => item.content.filter((c) => c.type !== 'bulletList' && c.type !== 'orderedList').length > 1;
+
+  const blocks = (nodes = []) => nodes.map(block).filter((s) => s !== '').join('\n\n');
+
+  return { text: blocks(doc?.content), mentions, unsupported: [...unsupported] };
 }

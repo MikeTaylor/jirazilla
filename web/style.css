@@ -168,7 +168,12 @@ button.add { padding: 0 8px; line-height: 20px; font-size: 16px; }
 .people { list-style: none; margin: 4px 0 0; padding: 0; }
 
 .comment { border: 1px solid var(--border); border-radius: 6px; margin-bottom: 16px; }
-.comment-head { background: var(--bg-subtle); border-bottom: 1px solid var(--border); padding: 8px 12px; border-radius: 6px 6px 0 0; }
+.comment-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; background: var(--bg-subtle); border-bottom: 1px solid var(--border); padding: 8px 12px; border-radius: 6px 6px 0 0; }
+.comment-actions { margin-left: auto; display: flex; gap: 12px; }
+.comment-actions[hidden] { display: none; }
+button.link.danger { color: var(--error); }
+.comment-messages:not(:empty) { padding: 4px 12px; }
+.comment-edit { padding: 8px 12px; }
 .comment .jira-html { padding: 4px 12px; }
 .comment-form button { margin-top: 8px; }
 

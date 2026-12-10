@@ -6,7 +6,7 @@
 // Markdown, sent as Atlassian Document Format through Jira's REST API version
 // 3 (see markdown.js). Everything else uses version 2, which is simpler.
 
-import { markdownToADF } from './markdown.js';
+import { adfToMarkdown, markdownToADF } from './markdown.js';
 
 const app = document.getElementById('app');
 
@@ -297,7 +297,7 @@ async function issueView(key) {
         section('Description', r.description ? jiraHtml(r.description) : h('p', { class: 'muted' }, 'No description.')),
         relatedSection(issue.key, related),
         section(`Comments (${comments.length})`,
-          comments.map(commentView),
+          comments.map((c) => commentView(issue.key, c)),
           commentForm(issue.key))),
       h('aside', { class: 'side' },
         h('dl', {}, details.filter(([, v]) => v != null && v !== '').map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])))));
@@ -381,14 +381,68 @@ function linkForm(key, close) {
   return form;
 }
 
-function commentView(c) {
+// A comment, with Edit and Delete buttons on the user's own comments.
+function commentView(key, c) {
+  const mine = me && c.author?.accountId === me.accountId;
+  const body = jiraHtml(c.renderedBody || '');
+  const messages = h('div', { class: 'comment-messages' });
+  const showError = (e) => messages.replaceChildren(errorBox(e));
+  const url = commentPath(key, c.id);
+
+  async function edit() {
+    messages.replaceChildren();
+    // The comment as ADF, from which its Markdown is made.
+    const full = await api(url);
+    const md = adfToMarkdown(full.body);
+    if (md.unsupported.length) {
+      messages.replaceChildren(h('p', { class: 'error' },
+        `This comment contains things that Jirazilla can't edit (${md.unsupported.join(', ')}). `,
+        h('a', { href: jiraLink(`/browse/${key}?focusedCommentId=${c.id}`), target: '_blank', rel: 'noopener noreferrer' }, 'Edit it in Jira ↗')));
+      return;
+    }
+    const text = h('textarea', { rows: Math.min(20, Math.max(5, md.text.split('\n').length + 1)), required: true, 'aria-label': 'Comment' });
+    text.value = md.text;
+    const mentions = mentionBox(text, key, md.mentions);
+    const form = h('form', {
+      class: 'comment-form comment-edit',
+      onsubmit: submitting(async () => {
+        await api(url, {
+          method: 'PUT',
+          // Keeps any restriction on who can see the comment.
+          body: { body: markdownToADF(text.value, mentions.chosen), ...(full.visibility ? { visibility: full.visibility } : {}) },
+        });
+        route();
+      }),
+    }, mentions.el, h('div', { class: 'row' },
+      h('button', { type: 'submit', class: 'primary' }, 'Save'),
+      h('button', { type: 'button', onclick: () => { form.replaceWith(body); actions.hidden = false; } }, 'Cancel')));
+    body.replaceWith(form);
+    actions.hidden = true;
+    text.focus();
+  }
+
+  async function remove() {
+    if (!confirm('Delete this comment? This cannot be undone.')) return;
+    messages.replaceChildren();
+    await api(url, { method: 'DELETE' });
+    route();
+  }
+
+  const actions = h('span', { class: 'comment-actions' },
+    h('button', { type: 'button', class: 'link', onclick: () => edit().catch(showError) }, 'Edit'),
+    h('button', { type: 'button', class: 'link danger', onclick: () => remove().catch(showError) }, 'Delete'));
+
   return h('div', { class: 'comment', id: `comment-${c.id}` },
     h('div', { class: 'comment-head' },
       person(c.author, 'Unknown'), ' ',
       h('span', { class: 'muted', title: fmtDate(c.created) }, ago(c.created)),
-      c.updated !== c.created && h('span', { class: 'muted', title: fmtDate(c.updated) }, ' (edited)')),
-    jiraHtml(c.renderedBody || ''));
+      c.updated !== c.created && h('span', { class: 'muted', title: fmtDate(c.updated) }, ' (edited)'),
+      mine && actions),
+    messages,
+    body);
 }
+
+const commentPath = (key, id) => `/rest/api/3/issue/${enc(key)}/comment/${enc(id)}`;
 
 function commentForm(key) {
   const text = h('textarea', {
@@ -409,10 +463,11 @@ function commentForm(key) {
 // Offers people to mention while "@partialname" is being typed in a textarea,
 // choosing from those who can see the issue. A chosen person appears in the
 // text as "@Display Name"; `chosen` maps those labels to account IDs, for
-// markdownToADF() to make them into mentions.
-function mentionBox(textarea, issueKey) {
+// markdownToADF() to make them into mentions. `initial` gives those already
+// in the text, when editing.
+function mentionBox(textarea, issueKey, initial = new Map()) {
   const list = h('ul', { class: 'mention-list', role: 'listbox', hidden: true });
-  const chosen = new Map(); // "@Display Name" → accountId
+  const chosen = new Map(initial); // "@Display Name" → accountId
   let users = [];
   let active = 0;   // index of the highlighted suggestion
   let start = -1;   // position of the "@" being completed

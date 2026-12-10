@@ -8,8 +8,9 @@ It covers the everyday things:
 * your open issues, and any project's open issues;
 * searching, by text, by JQL, or by typing an issue key;
 * reading an issue with **all** its comments on one page;
-* commenting in Markdown (with `@name` mentions), changing status, and
-  assigning (including "Assign to me");
+* commenting in Markdown (with `@name` mentions), and editing or deleting
+  your own comments;
+* changing status, and assigning (including "Assign to me");
 * linking an issue to others ("blocks", "relates to", etc.);
 * creating issues;
 * the boards set up in Jira, as lanes of cards: drag a card to another lane
