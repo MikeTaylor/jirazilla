@@ -92,6 +92,19 @@ function local(url) {
 
 const jiraLink = (path) => `${status.baseUrl}${path}`;
 
+// Browser storage, for remembering small conveniences between sessions. It
+// may be unavailable (e.g. blocked, or in a private window), in which case
+// nothing is remembered.
+function stored(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+function store(key, value) {
+  try {
+    if (value) localStorage.setItem(key, value);
+    else localStorage.removeItem(key);
+  } catch { /* not remembered */ }
+}
+
 // ---------------------------------------------------------------------------
 // Small display pieces
 
@@ -717,8 +730,16 @@ async function allPages(path, params, key, limit = Infinity) {
 // Several names may be given, separated by commas, to see the boards that
 // match any of them. Jira's board search takes only one name, so each is
 // searched for separately and the results are combined.
+// The most recent filter is remembered in the browser.
+const BOARD_FILTER_KEY = 'jirazilla.boardFilter';
+
 async function boardsView(projectKey) {
-  const query = h('input', { type: 'search', placeholder: 'Filter boards by name…', 'aria-label': 'Filter boards by name' });
+  const query = h('input', {
+    type: 'search',
+    placeholder: 'Filter boards by name…',
+    'aria-label': 'Filter boards by name',
+    value: stored(BOARD_FILTER_KEY) || '',
+  });
   const results = h('div');
   let timer;
   let loadCount = 0;
@@ -749,6 +770,7 @@ async function boardsView(projectKey) {
         : '');
   }
   query.addEventListener('input', () => {
+    store(BOARD_FILTER_KEY, query.value);
     clearTimeout(timer);
     timer = setTimeout(() => load().catch((e) => results.replaceChildren(errorBox(e))), 250);
   });
