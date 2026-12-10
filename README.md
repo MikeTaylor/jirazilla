@@ -8,8 +8,8 @@ It covers the everyday things:
 * your open issues, and any project's open issues;
 * searching, by text, by JQL, or by typing an issue key;
 * reading an issue with **all** its comments on one page;
-* commenting (with `@name` mentions), changing status, and assigning
-  (including "Assign to me");
+* commenting in Markdown (with `@name` mentions), changing status, and
+  assigning (including "Assign to me");
 * linking an issue to others ("blocks", "relates to", etc.);
 * creating issues;
 * the boards set up in Jira, as lanes of cards: drag a card to another lane
@@ -79,6 +79,14 @@ The code is a single Go program with no dependencies beyond the standard
 library: `main.go` starts it, `server.go` is the server and proxy,
 `config.go` handles the saved credentials, and `web/` is the UI, plain
 JavaScript with no build step, built into the binary.
+
+Jira's API takes no Markdown, so the UI converts what people type into
+Atlassian Document Format, the JSON that Jira's REST API version 3 takes for
+rich text (`web/markdown.js`). It parses the Markdown with
+[marked](https://marked.js.org/) 18.3.0, a copy of which is in
+`web/marked.esm.js` (MIT licence: `web/marked.LICENSE.md`). To update it,
+replace that file with `lib/marked.esm.js` from a newer release of the
+`marked` npm package.
 
 
 ## Building

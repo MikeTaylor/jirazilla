@@ -1,6 +1,12 @@
 // Jirazilla front end. Every Jira call goes to the local server, which adds
 // the user's credentials and passes it on to Jira (see server.go). Pages are
 // addressed by the URL fragment, e.g. #/issue/UIIN-123.
+//
+// Text that people type for Jira (comments, descriptions and so on) is
+// Markdown, sent as Atlassian Document Format through Jira's REST API version
+// 3 (see markdown.js). Everything else uses version 2, which is simpler.
+
+import { markdownToADF } from './markdown.js';
 
 const app = document.getElementById('app');
 
@@ -388,13 +394,13 @@ function commentForm(key) {
   const text = h('textarea', {
     rows: 5,
     required: true,
-    placeholder: 'Add a comment: @name to mention someone; Jira wiki markup such as *bold*, _italic_, {code}…{code}',
+    placeholder: 'Add a comment in Markdown: **bold**, _italic_, `code`, ```code blocks```, [links](https://…); @name to mention someone',
   });
   const mentions = mentionBox(text, key);
   return h('form', {
     class: 'comment-form',
     onsubmit: submitting(async () => {
-      await api(`/rest/api/2/issue/${enc(key)}/comment`, { method: 'POST', body: { body: mentions.toMarkup(text.value) } });
+      await api(`/rest/api/3/issue/${enc(key)}/comment`, { method: 'POST', body: { body: markdownToADF(text.value, mentions.chosen) } });
       route();
     }),
   }, mentions.el, h('div', {}, h('button', { type: 'submit' }, 'Comment')));
@@ -402,8 +408,8 @@ function commentForm(key) {
 
 // Offers people to mention while "@partialname" is being typed in a textarea,
 // choosing from those who can see the issue. A chosen person appears in the
-// text as "@Display Name"; toMarkup() turns those into the
-// "[~accountid:…]" form that Jira's wiki markup uses for mentions.
+// text as "@Display Name"; `chosen` maps those labels to account IDs, for
+// markdownToADF() to make them into mentions.
 function mentionBox(textarea, issueKey) {
   const list = h('ul', { class: 'mention-list', role: 'listbox', hidden: true });
   const chosen = new Map(); // "@Display Name" → accountId
@@ -480,14 +486,7 @@ function mentionBox(textarea, issueKey) {
   });
   textarea.addEventListener('blur', close);
 
-  function toMarkup(text) {
-    // Longest names first, so that "@Ann Smithers" is not taken for
-    // "@Ann Smith" followed by "ers".
-    const labels = [...chosen.keys()].sort((a, b) => b.length - a.length);
-    return labels.reduce((t, label) => t.split(label).join(`[~accountid:${chosen.get(label)}]`), text);
-  }
-
-  return { el: h('div', { class: 'mention-wrap' }, textarea, list), toMarkup };
+  return { el: h('div', { class: 'mention-wrap' }, textarea, list), chosen };
 }
 
 // Moving an issue to another status. Some transitions require fields to be
@@ -501,7 +500,7 @@ function transitionControl(key, transitions) {
     h('option', { value: '' }, 'Move to…'),
     transitions.map((t) => h('option', { value: t.id }, t.name === t.to?.name ? t.name : `${t.name} → ${t.to?.name}`)));
   const fieldsBox = h('div');
-  const comment = h('textarea', { rows: 3, placeholder: 'Comment (optional): why the change?', 'aria-label': 'Comment on the change' });
+  const comment = h('textarea', { rows: 3, placeholder: 'Comment (optional, Markdown): why the change?', 'aria-label': 'Comment on the change' });
   const mentions = mentionBox(comment, key);
   mentions.el.hidden = true;
   let inputs = [];
@@ -517,12 +516,12 @@ function transitionControl(key, transitions) {
       if (!select.value) return;
       const fields = collect(inputs);
       const body = comment.value.trim();
-      await api(`/rest/api/2/issue/${enc(key)}/transitions`, {
+      await api(`/rest/api/3/issue/${enc(key)}/transitions`, {
         method: 'POST',
         body: {
           transition: { id: select.value },
           ...(Object.keys(fields).length ? { fields } : {}),
-          ...(body ? { update: { comment: [{ add: { body: mentions.toMarkup(body) } }] } } : {}),
+          ...(body ? { update: { comment: [{ add: { body: markdownToADF(body, mentions.chosen) } }] } } : {}),
         },
       });
       route();
@@ -572,7 +571,8 @@ function assigneeControl(issue) {
 // ---------------------------------------------------------------------------
 // Editable fields, described by Jira's field metadata, as used when creating
 // an issue or in a transition's screen. Returns { id, el, value() }, where
-// value() gives the field's value in the form Jira expects, or undefined.
+// value() gives the field's value in the form that Jira's REST API version 3
+// expects, or undefined. Rich-text fields take Markdown.
 
 function fieldInput(id, meta) {
   const schema = meta.schema || {};
@@ -590,11 +590,15 @@ function fieldInput(id, meta) {
       ? () => ([...input.selectedOptions].length ? [...input.selectedOptions].map((o) => ({ id: o.value })) : undefined)
       : () => (input.value ? { id: input.value } : undefined);
   } else if (schema.type === 'string') {
-    const long = id === 'description' || schema.custom?.endsWith(':textarea');
-    input = long
-      ? h('textarea', { id: inputId, rows: 8, required: meta.required })
+    const rich = id === 'description' || id === 'environment' || schema.custom?.endsWith(':textarea');
+    input = rich
+      ? h('textarea', { id: inputId, rows: 8, required: meta.required, placeholder: 'Markdown' })
       : h('input', { id: inputId, type: 'text', required: meta.required });
-    value = () => input.value.trim() || undefined;
+    value = () => {
+      const v = input.value.trim();
+      if (!v) return undefined;
+      return rich ? markdownToADF(v) : v;
+    };
   } else if (schema.type === 'number') {
     input = h('input', { id: inputId, type: 'number', step: 'any', required: meta.required });
     value = () => (input.value === '' ? undefined : Number(input.value));
@@ -694,7 +698,7 @@ async function createView(initialKey) {
       onsubmit: submitting(async () => {
         const fields = { project: { key: projectSelect.value }, issuetype: { id: typeSelect.value }, ...collect(inputs) };
         if (assignToMe.checked && me) fields.assignee = { accountId: me.accountId };
-        const created = await api('/rest/api/2/issue', { method: 'POST', body: { fields } });
+        const created = await api('/rest/api/3/issue', { method: 'POST', body: { fields } });
         location.hash = `#/issue/${created.key}`;
       }),
     },
@@ -944,7 +948,7 @@ async function transitionToLane(key, lane) {
     : await transitionDialog(key, lane.name, candidates);
   if (!choice) return null;
 
-  await api(`/rest/api/2/issue/${enc(key)}/transitions`, {
+  await api(`/rest/api/3/issue/${enc(key)}/transitions`, {
     method: 'POST',
     body: { transition: { id: choice.transition.id }, ...(Object.keys(choice.fields).length ? { fields: choice.fields } : {}) },
   });
