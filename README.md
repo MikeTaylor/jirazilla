@@ -36,9 +36,9 @@ Finder and choose *Open*, or run `xattr -d com.apple.quarantine jirazilla-*`.
 
 Options:
 
-    -addr 127.0.0.1:8765   where to listen (loopback addresses only)
-    -jira https://...      the Jira Cloud site
-    -no-open               don't open a browser
+    --addr 127.0.0.1:8765   where to listen (loopback addresses only)
+    --jira https://...      the Jira Cloud site
+    --no-open               don't open a browser
 
 
 ## Signing in
