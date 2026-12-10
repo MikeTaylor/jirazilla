@@ -479,30 +479,42 @@ function mentionBox(textarea, issueKey) {
 
 // Moving an issue to another status. Some transitions require fields to be
 // filled in (e.g. a resolution); those are asked for once one is chosen.
+// A comment can be given too, and is added as part of the transition: some
+// workflows insist on one (e.g. to say why an issue is blocked) without
+// saying so in the transition's metadata.
 function transitionControl(key, transitions) {
   if (!transitions.length) return null;
   const select = h('select', { 'aria-label': 'Change status' },
     h('option', { value: '' }, 'Move to…'),
     transitions.map((t) => h('option', { value: t.id }, t.name === t.to?.name ? t.name : `${t.name} → ${t.to?.name}`)));
   const fieldsBox = h('div');
+  const comment = h('textarea', { rows: 3, placeholder: 'Comment (optional): why the change?', 'aria-label': 'Comment on the change' });
+  const mentions = mentionBox(comment, key);
+  mentions.el.hidden = true;
   let inputs = [];
   select.addEventListener('change', () => {
     const t = transitions.find((x) => x.id === select.value);
     inputs = Object.entries(t?.fields || {}).filter(([, m]) => m.required).map(([id, m]) => fieldInput(id, m));
     fieldsBox.replaceChildren(...inputs.map((i) => i.el));
+    mentions.el.hidden = !t;
   });
   return h('form', {
-    class: 'inline-form',
+    class: 'inline-form transition-form',
     onsubmit: submitting(async () => {
       if (!select.value) return;
       const fields = collect(inputs);
+      const body = comment.value.trim();
       await api(`/rest/api/2/issue/${enc(key)}/transitions`, {
         method: 'POST',
-        body: { transition: { id: select.value }, ...(Object.keys(fields).length ? { fields } : {}) },
+        body: {
+          transition: { id: select.value },
+          ...(Object.keys(fields).length ? { fields } : {}),
+          ...(body ? { update: { comment: [{ add: { body: mentions.toMarkup(body) } }] } } : {}),
+        },
       });
       route();
     }),
-  }, h('div', { class: 'row' }, select, h('button', { type: 'submit' }, 'Move')), fieldsBox);
+  }, h('div', { class: 'row' }, select, h('button', { type: 'submit' }, 'Move')), fieldsBox, mentions.el);
 }
 
 function assigneeControl(issue) {
