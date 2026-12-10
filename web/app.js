@@ -714,23 +714,39 @@ async function allPages(path, params, key, limit = Infinity) {
   }
 }
 
+// Several names may be given, separated by commas, to see the boards that
+// match any of them. Jira's board search takes only one name, so each is
+// searched for separately and the results are combined.
 async function boardsView(projectKey) {
   const query = h('input', { type: 'search', placeholder: 'Filter boards by name…', 'aria-label': 'Filter boards by name' });
   const results = h('div');
   let timer;
+  let loadCount = 0;
 
   async function load() {
-    const data = await api('/rest/agile/1.0/board', {
-      params: { maxResults: 50, name: query.value.trim(), projectKeyOrId: projectKey },
-    });
+    const n = ++loadCount;
+    const terms = [...new Set(query.value.split(',').map((t) => t.trim()).filter(Boolean))];
+    const pages = await Promise.all((terms.length ? terms : ['']).map((name) => api('/rest/agile/1.0/board', {
+      params: { maxResults: 50, name, projectKeyOrId: projectKey },
+    })));
+    if (n !== loadCount) return; // superseded by later typing
+    const boards = new Map();
+    for (const page of pages) for (const b of page.values) boards.set(b.id, b);
+    const list = [...boards.values()];
+    if (terms.length > 1) list.sort((a, b) => a.name.localeCompare(b.name));
     results.replaceChildren(
-      data.values.length
-        ? h('table', { class: 'issues' }, h('tbody', {}, data.values.map((b) => h('tr', {},
+      list.length
+        ? h('table', { class: 'issues' }, h('tbody', {}, list.map((b) => h('tr', {},
           h('td', { class: 'summary' }, h('a', { href: `#/board/${b.id}` }, b.name)),
           h('td', { class: 'muted nowrap' }, b.location?.displayName || ''),
           h('td', { class: 'muted' }, b.type)))))
         : h('p', { class: 'muted' }, 'No boards found.'),
-      !data.isLast && h('p', { class: 'muted' }, 'Showing the first 50; type part of a name to narrow them down.'));
+      // Not `cond && el`: replaceChildren, unlike h(), would show `false`.
+      pages.some((p) => !p.isLast)
+        ? h('p', { class: 'muted' }, terms.length > 1
+          ? 'Showing only the first 50 matches for some names; type more of a name to narrow it down.'
+          : 'Showing the first 50; type part of a name to narrow them down.')
+        : '');
   }
   query.addEventListener('input', () => {
     clearTimeout(timer);
@@ -740,7 +756,8 @@ async function boardsView(projectKey) {
   await load();
   return h('section', {},
     h('h1', {}, projectKey ? `Boards for ${projectKey}` : 'Boards'),
-    h('p', {}, query),
+    h('p', { class: 'row' }, query,
+      h('span', { class: 'muted' }, 'Separate names with commas to see several, e.g. Thor, Sif, Odin.')),
     results);
 }
 

@@ -13,7 +13,8 @@ It covers the everyday things:
 * linking an issue to others ("blocks", "relates to", etc.);
 * creating issues;
 * the boards set up in Jira, as lanes of cards: drag a card to another lane
-  to change its status.
+  to change its status. To find boards, filter by name, or by several
+  names separated by commas (e.g. `Thor, Sif, Odin`).
 
 Anything else, such as editing fields, is a click away in Jira itself: each
 issue page links to it.
