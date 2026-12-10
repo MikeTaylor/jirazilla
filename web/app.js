@@ -276,18 +276,90 @@ async function issueView(key) {
     h('div', { class: 'issue-body' },
       h('div', { class: 'main' },
         section('Description', r.description ? jiraHtml(r.description) : h('p', { class: 'muted' }, 'No description.')),
-        related.length > 0 && section('Related issues', h('table', { class: 'issues' }, h('tbody', {},
-          related.map(([rel, i]) => h('tr', {},
-            h('td', { class: 'muted nowrap' }, rel),
-            h('td', { class: 'narrow' }, icon(i.fields.issuetype)),
-            h('td', { class: 'key' }, issueLink(i.key)),
-            h('td', { class: 'summary' }, i.fields.summary),
-            h('td', {}, statusLozenge(i.fields.status))))))),
+        relatedSection(issue.key, related),
         section(`Comments (${comments.length})`,
           comments.map(commentView),
           commentForm(issue.key))),
       h('aside', { class: 'side' },
         h('dl', {}, details.filter(([, v]) => v != null && v !== '').map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])))));
+}
+
+// The issue's sub-tasks and linked issues, with a "+" button that opens a
+// form for linking another issue.
+function relatedSection(key, related) {
+  const list = related.length === 0 ? h('p', { class: 'muted' }, 'None.') : h('table', { class: 'issues' }, h('tbody', {},
+    related.map(([rel, i]) => h('tr', {},
+      h('td', { class: 'muted nowrap' }, rel),
+      h('td', { class: 'narrow' }, icon(i.fields.issuetype)),
+      h('td', { class: 'key' }, issueLink(i.key)),
+      h('td', { class: 'summary' }, i.fields.summary),
+      h('td', {}, statusLozenge(i.fields.status))))));
+  const formBox = h('div');
+  const add = h('button', {
+    type: 'button',
+    class: 'add',
+    title: 'Link another issue',
+    'aria-label': 'Link another issue',
+    'aria-expanded': 'false',
+    onclick: () => {
+      const open = !formBox.firstChild;
+      formBox.replaceChildren(...(open ? [linkForm(key, () => { formBox.replaceChildren(); add.setAttribute('aria-expanded', 'false'); add.focus(); })] : []));
+      add.setAttribute('aria-expanded', String(open));
+    },
+  }, '+');
+  return h('section', { class: 'block' },
+    h('h2', { class: 'with-action' }, 'Related issues', add),
+    list,
+    formBox);
+}
+
+let linkTypes = null; // Jira's issue link types, loaded when first needed
+
+// A form for linking the issue `key` to another. Each link type is offered in
+// both directions, e.g. "blocks" and "is blocked by".
+function linkForm(key, close) {
+  const typeSelect = h('select', { 'aria-label': 'Kind of link', required: true, disabled: true },
+    h('option', { value: '' }, 'Loading…'));
+  const other = h('input', { type: 'text', required: true, placeholder: 'Issue key, e.g. UIIN-123', 'aria-label': 'Issue to link to' });
+  const choices = [];
+
+  const form = h('form', {
+    class: 'inline-form link-form',
+    onsubmit: submitting(async () => {
+      const choice = choices[typeSelect.value];
+      const otherKey = other.value.trim().toUpperCase();
+      if (!choice || !otherKey) return;
+      // Jira's naming is counter-intuitive: the link's outward description
+      // ("blocks") reads from inwardIssue to outwardIssue.
+      const [from, to] = choice.outward ? [key, otherKey] : [otherKey, key];
+      await api('/rest/api/2/issueLink', {
+        method: 'POST',
+        body: { type: { id: choice.type.id }, inwardIssue: { key: from }, outwardIssue: { key: to } },
+      });
+      route();
+    }),
+  },
+  h('div', { class: 'row' },
+    typeSelect, other,
+    h('button', { type: 'submit', class: 'primary' }, 'Link'),
+    h('button', { type: 'button', onclick: close }, 'Cancel')));
+
+  (async () => {
+    try {
+      linkTypes ||= (await api('/rest/api/2/issueLinkType')).issueLinkTypes;
+      for (const type of linkTypes) {
+        choices.push({ type, outward: true, label: type.outward });
+        if (type.inward !== type.outward) choices.push({ type, outward: false, label: type.inward });
+      }
+      choices.sort((a, b) => a.label.localeCompare(b.label));
+      typeSelect.replaceChildren(...choices.map((c, i) => h('option', { value: String(i) }, c.label)));
+      typeSelect.disabled = false;
+      other.focus();
+    } catch (e) {
+      form.append(errorBox(e));
+    }
+  })();
+  return form;
 }
 
 function commentView(c) {

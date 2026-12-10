@@ -10,6 +10,7 @@ It covers the everyday things:
 * reading an issue with **all** its comments on one page;
 * commenting (with `@name` mentions), changing status, and assigning
   (including "Assign to me");
+* linking an issue to others ("blocks", "relates to", etc.);
 * creating issues;
 * the boards set up in Jira, as lanes of cards: drag a card to another lane
   to change its status.
