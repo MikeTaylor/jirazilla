@@ -20,6 +20,25 @@ It covers the everyday things:
 Anything else, such as editing fields, is a click away in Jira itself: each
 issue page links to it.
 
+Jirazilla's pages have the same addresses as Jira's, so a Jira link opens in
+Jirazilla by changing just the start, e.g.
+```
+https://folio-org.atlassian.net/browse/UIIN-123
+    -->   http://127.0.0.1:8765/browse/UIIN-123
+```
+This works for issues, projects,
+searches (`/issues/?jql=…`) and boards. To have the links in Jira's
+notification emails open in Jirazilla, a browser extension such as
+Redirector can do this for you, with a rule like this one:
+
+    Include pattern:  https://folio-org.atlassian.net/browse/*?atlOrigin=*
+    Redirect to:      http://127.0.0.1:8765/browse/$1
+    Pattern type:     Wildcard
+
+The rule only matches links with Jira's `atlOrigin` tracking parameter, which
+the emails' links have, so that Jirazilla's own "Open in Jira" links still go
+to Jira.
+
 
 ## Running it
 

@@ -27,8 +27,6 @@ const tokenPageURL = "https://id.atlassian.com/manage-profile/security/api-token
 const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
 	"img-src 'self' data: https:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
-var issueKeyRe = regexp.MustCompile(`^[A-Z][A-Z0-9_]*-[0-9]+$`)
-
 type server struct {
 	base       *url.URL // the Jira site, e.g. https://folio-org.atlassian.net
 	configPath string
@@ -76,17 +74,28 @@ func (s *server) handler() http.Handler {
 	proxy := s.newProxy()
 
 	mux := http.NewServeMux()
+	// The UI's own files, and otherwise the UI's page itself: the UI's pages
+	// have the same paths as Jira's (e.g. /browse/UIIN-123), so that a Jira
+	// URL works here with just the host changed. app.js sorts out which page
+	// a path is.
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
-		files.ServeHTTP(w, r)
+		if _, err := fs.Stat(static, strings.TrimPrefix(r.URL.Path, "/")); r.URL.Path == "/" || err == nil {
+			files.ServeHTTP(w, r)
+			return
+		}
+		http.ServeFileFS(w, r, static, "index.html")
+	})
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, http.StatusNotFound, "no such API")
 	})
 	mux.HandleFunc("GET /api/status", s.handleStatus)
 	mux.HandleFunc("POST /api/setup", s.handleSetup)
 	mux.HandleFunc("POST /api/logout", s.handleLogout)
-	mux.HandleFunc("GET /browse/{key}", s.handleBrowse)
+	mux.HandleFunc("GET /secure/RapidBoard.jspa", handleRapidBoard)
 
 	// Jira's REST API and its boards ("agile") API, plus the read-only paths
 	// that Jira's rendered HTML refers to: attachments, thumbnails, avatars
@@ -270,16 +279,18 @@ func (s *server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handleBrowse lets Jira-style issue links, such as those in rendered
-// descriptions or pasted by hand, open in Jirazilla.
-func (s *server) handleBrowse(w http.ResponseWriter, r *http.Request) {
-	key := strings.ToUpper(r.PathValue("key"))
-	if !issueKeyRe.MatchString(key) {
-		writeError(w, http.StatusNotFound, "not an issue key")
+// handleRapidBoard sends Jira's classic board links, which are under the
+// proxied /secure/ path, to the board's page in the UI.
+func handleRapidBoard(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("rapidView")
+	if !boardIDRe.MatchString(id) {
+		http.Redirect(w, r, "/boards", http.StatusFound)
 		return
 	}
-	http.Redirect(w, r, "/#/issue/"+key, http.StatusFound)
+	http.Redirect(w, r, "/board/"+id, http.StatusFound)
 }
+
+var boardIDRe = regexp.MustCompile(`^[0-9]+$`)
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")

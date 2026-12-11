@@ -1,6 +1,8 @@
 // Jirazilla front end. Every Jira call goes to the local server, which adds
 // the user's credentials and passes it on to Jira (see server.go). Pages are
-// addressed by the URL fragment, e.g. #/issue/UIIN-123.
+// addressed by paths, the same as Jira's where Jira has an equivalent page
+// (e.g. /browse/UIIN-123), so that a Jira URL works here with just the host
+// changed; see "Navigation" below.
 //
 // Text that people type for Jira (comments, descriptions and so on) is
 // Markdown, sent as Atlassian Document Format through Jira's REST API version
@@ -19,7 +21,7 @@ const enc = encodeURIComponent;
 // ---------------------------------------------------------------------------
 // DOM and API helpers
 
-// h('a', { href: '#/' }, 'text', child, ...) builds an element. Strings are
+// h('a', { href: '/' }, 'text', child, ...) builds an element. Strings are
 // always inserted as text; only the `html` attribute inserts markup, and is
 // used solely for HTML that Jira itself has rendered.
 function h(tag, attrs, ...children) {
@@ -138,21 +140,20 @@ function person(u, fallback = 'Unassigned') {
 
 const statusLozenge = (s) => s && h('span', { class: `status cat-${s.statusCategory?.key || 'new'}` }, s.name);
 
-const issueLink = (key) => h('a', { href: `#/issue/${key}` }, key);
+const issueLink = (key) => h('a', { href: issuePath(key) }, key);
 
 const names = (list) => (list?.length ? list.map((x) => x.name).join(', ') : null);
 
-// Jira-rendered HTML, with its links adjusted: links to issues open in
-// Jirazilla, attachments go through the local server, and other Jira pages
-// open in Jira itself.
+// Jira-rendered HTML, with its links adjusted: links to issues and projects
+// open in Jirazilla, attachments go through the local server, and other Jira
+// pages open in Jira itself.
 function jiraHtml(html) {
   const div = h('div', { class: 'jira-html', html });
   for (const el of div.querySelectorAll('[src]')) el.setAttribute('src', local(el.getAttribute('src')));
   for (const a of div.querySelectorAll('a[href]')) {
     const href = local(a.getAttribute('href'));
-    const issue = href.match(/^\/browse\/([A-Z][A-Z0-9_]*-\d+)(?:[?#].*)?$/);
-    if (issue) {
-      a.setAttribute('href', `#/issue/${issue[1]}`);
+    if (/^\/browse\/[A-Za-z][A-Za-z0-9_]*(?:-\d+)?(?:[?#].*)?$/.test(href)) {
+      a.setAttribute('href', href.replace(/[?#].*/, ''));
       continue;
     }
     if (href.startsWith('/') && !href.startsWith('/secure/') && !href.startsWith('/rest/')) {
@@ -180,7 +181,7 @@ function issueRow(issue) {
   return h('tr', {},
     h('td', { class: 'narrow' }, icon(f.issuetype)),
     h('td', { class: 'key' }, issueLink(issue.key)),
-    h('td', { class: 'summary' }, h('a', { href: `#/issue/${issue.key}` }, f.summary)),
+    h('td', { class: 'summary' }, h('a', { href: issuePath(issue.key) }, f.summary)),
     h('td', {}, statusLozenge(f.status)),
     h('td', {}, person(f.assignee)),
     h('td', { class: 'narrow' }, icon(f.priority)),
@@ -226,16 +227,24 @@ async function projectIssues(key) {
   return issueList(`${p.name} (${p.key})`,
     `project = "${p.key}" AND statusCategory != Done ORDER BY updated DESC`,
     h('span', { class: 'actions' },
-      h('a', { class: 'button', href: `#/boards/${p.key}` }, 'Boards'),
-      h('a', { class: 'button', href: `#/create/${p.key}` }, 'New issue')));
+      h('a', { class: 'button', href: `/boards/${enc(p.key)}` }, 'Boards'),
+      h('a', { class: 'button', href: `/create/${enc(p.key)}` }, 'New issue')));
 }
 
 const jqlString = (s) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 const looksLikeJql = (q) => /[=~<>]|\b(AND|OR|NOT|IN|IS|WAS|ORDER BY)\b/.test(q);
 
-function search(q) {
+// The JQL for what was typed into the search box: either JQL already, or
+// text to look for. textSearched() recognises the latter, to show the text.
+const searchJql = (q) => (looksLikeJql(q) ? q : `text ~ ${jqlString(q)} ORDER BY updated DESC`);
+function textSearched(jql) {
+  const m = jql.match(/^text ~ "((?:[^"\\]|\\.)*)" ORDER BY updated DESC$/);
+  return m ? m[1].replace(/\\(.)/g, '$1') : null;
+}
+
+function search(jql) {
+  const q = textSearched(jql) ?? jql;
   document.getElementById('search-input').value = q;
-  const jql = looksLikeJql(q) ? q : `text ~ ${jqlString(q)} ORDER BY updated DESC`;
   return issueList(`Search: ${q}`, jql);
 }
 
@@ -288,7 +297,7 @@ async function issueView(key) {
 
   return h('article', { class: 'issue', 'data-title': `${issue.key}: ${f.summary}` },
     h('div', { class: 'crumbs' },
-      h('a', { href: `#/project/${f.project.key}` }, f.project.name), ' / ',
+      h('a', { href: projectPath(f.project.key) }, f.project.name), ' / ',
       f.parent && [issueLink(f.parent.key), ' / '],
       h('a', { href: jiraLink(`/browse/${issue.key}`), target: '_blank', rel: 'noopener noreferrer', title: 'Open in Jira' }, `${issue.key} ↗`)),
     h('h1', {}, f.summary),
@@ -754,7 +763,7 @@ async function createView(initialKey) {
         const fields = { project: { key: projectSelect.value }, issuetype: { id: typeSelect.value }, ...collect(inputs) };
         if (assignToMe.checked && me) fields.assignee = { accountId: me.accountId };
         const created = await api('/rest/api/3/issue', { method: 'POST', body: { fields } });
-        location.hash = `#/issue/${created.key}`;
+        navigate(issuePath(created.key));
       }),
     },
     h('div', { class: 'row' },
@@ -817,7 +826,7 @@ async function boardsView(projectKey) {
     results.replaceChildren(
       list.length
         ? h('table', { class: 'issues' }, h('tbody', {}, list.map((b) => h('tr', {},
-          h('td', { class: 'summary' }, h('a', { href: `#/board/${b.id}` }, b.name)),
+          h('td', { class: 'summary' }, h('a', { href: boardPath(b) }, b.name)),
           h('td', { class: 'muted nowrap' }, b.location?.displayName || ''),
           h('td', { class: 'muted' }, b.type)))))
         : h('p', { class: 'muted' }, 'No boards found.'),
@@ -861,7 +870,7 @@ async function boardIssues(board) {
 function boardCard(issue) {
   const f = issue.fields;
   const avatar = f.assignee?.avatarUrls?.['24x24'];
-  return h('a', { class: 'card', href: `#/issue/${issue.key}`, draggable: 'true' },
+  return h('a', { class: 'card', href: issuePath(issue.key), draggable: 'true' },
     h('span', { class: 'card-summary' }, f.summary),
     h('span', { class: 'card-meta' },
       icon(f.issuetype), icon(f.priority), h('span', { class: 'card-key' }, issue.key),
@@ -975,7 +984,7 @@ async function boardView(id) {
       h('h1', {}, board.name),
       h('span', { class: 'muted' }, board.type),
       h('span', { class: 'actions' },
-        project && h('a', { class: 'button', href: `#/boards/${project}` }, 'Other boards'),
+        project && h('a', { class: 'button', href: `/boards/${enc(project)}` }, 'Other boards'),
         h('a', { class: 'button', href: jiraLink(`/secure/RapidBoard.jspa?rapidView=${board.id}`), target: '_blank', rel: 'noopener noreferrer' }, 'Open in Jira ↗'))),
     sprints && h('p', { class: 'muted' }, sprints.length
       ? `Active sprint${sprints.length > 1 ? 's' : ''}: ${sprints.map((s) => s.name).join(', ')}`
@@ -1083,7 +1092,7 @@ function settingsView() {
         me = await api('/api/setup', { method: 'POST', body: { email: email.value, token: token.value } });
         status = await api('/api/status');
         updateUserArea();
-        location.hash = '#/';
+        navigate('/');
       }),
     },
     h('div', { class: 'field' }, h('label', { for: 'setup-email' }, 'Email address'), email),
@@ -1093,34 +1102,111 @@ function settingsView() {
 
 // ---------------------------------------------------------------------------
 // Navigation
+//
+// Pages have the same paths as on Jira where Jira has an equivalent page, so
+// that a Jira URL works here with just the host changed, and vice versa:
+//
+//   /browse/UIIN-123                            an issue
+//   /browse/UIIN                                a project's open issues
+//   /issues/?jql=…                              a search
+//   /jira/software/c/projects/UIIN/boards/42    a board
+//
+// Jira's other URLs for projects and boards are accepted too, and changed to
+// those. Jirazilla's own pages are /, /boards, /boards/UIIN, /create,
+// /create/UIIN, /settings, and /board/42 for a board not in a project.
+// The server (server.go) also sends Jira's classic board URLs here.
 
+const issuePath = (key) => `/browse/${key}`;
+const projectPath = (key) => `/browse/${key}`;
+const searchPath = (jql) => `/issues/?jql=${enc(jql)}`;
+const boardPath = (b) => (b.location?.projectKey
+  ? `/jira/software/c/projects/${enc(b.location.projectKey)}/boards/${b.id}`
+  : `/board/${b.id}`);
+
+const KEY = '[A-Za-z][A-Za-z0-9_]*';
+const dec = decodeURIComponent;
+
+// Each has a pattern for the path, and either view(match, query), giving the
+// page, or redirect(match), giving the path it is better known by. Only
+// those marked `query` use the URL's query, which is otherwise dropped (e.g.
+// the tracking parameter in links in Jira's emails).
 const routes = [
-  [/^$/, myIssues],
-  [/^project\/([^/]+)$/, (key) => projectIssues(decodeURIComponent(key))],
-  [/^search\/(.+)$/, (q) => search(decodeURIComponent(q))],
-  [/^issue\/([^/]+)$/, (key) => issueView(decodeURIComponent(key).toUpperCase())],
-  [/^create(?:\/([^/]+))?$/, (key) => createView(key && decodeURIComponent(key))],
-  [/^boards(?:\/([^/]+))?$/, (key) => boardsView(key && decodeURIComponent(key))],
-  [/^board\/(\d+)$/, boardView],
-  [/^settings$/, settingsView],
+  { re: /^\/$/, view: myIssues },
+  { re: new RegExp(`^/browse/(${KEY}-\\d+)/?$`), view: (m) => issueView(m[1].toUpperCase()) },
+  { re: new RegExp(`^/browse/(${KEY})/?$`), view: (m) => projectIssues(m[1].toUpperCase()) },
+  { re: /^\/issues\/?$/, view: (m, q) => (q.get('jql') ? search(q.get('jql')) : myIssues()), query: true },
+  { re: /^\/jira\/software\/(?:c\/)?projects\/[^/]+\/boards\/(\d+)(?:\/.*)?$/, view: (m) => boardView(m[1]), wide: true },
+  { re: /^\/board\/(\d+)$/, view: (m) => boardView(m[1]), wide: true },
+  { re: /^\/jira\/(?:software|core|servicedesk)\/(?:c\/)?projects\/([^/]+)(?:\/.*)?$/, redirect: (m) => projectPath(m[1]) },
+  { re: /^\/projects\/([^/]+)(?:\/.*)?$/, redirect: (m) => projectPath(m[1]) },
+  { re: /^\/jira\/your-work\/?$/, redirect: () => '/' },
+  { re: /^\/create(?:\/([^/]+))?$/, view: (m) => createView(m[1] && dec(m[1])) },
+  { re: /^\/boards(?:\/([^/]+))?$/, view: (m) => boardsView(m[1] && dec(m[1])) },
+  { re: /^\/settings$/, view: settingsView },
 ];
+
+const findRoute = (path) => routes.find((r) => r.re.test(path));
+
+// Goes to a page of the UI, adding it to the browser's history (or, with
+// replace, in place of the current one).
+function navigate(path, { replace = false } = {}) {
+  history[replace ? 'replaceState' : 'pushState'](null, '', path);
+  if (!replace) window.scrollTo(0, 0);
+  route();
+}
+
+// Links to pages of the UI are followed without reloading the page. Links
+// that open elsewhere, or that are clicked with a modifier key (e.g. to open
+// them in a new tab), are left to the browser.
+function followLinks(event) {
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const a = event.target.closest('a[href]');
+  if (!a || a.target || a.hasAttribute('download')) return;
+  const url = new URL(a.href);
+  if (url.origin !== location.origin || !findRoute(url.pathname)) return;
+  // A link to a place within the current page.
+  if (url.hash && url.pathname === location.pathname && url.search === location.search) return;
+  event.preventDefault();
+  navigate(url.pathname + url.search);
+}
+
+// Links from before pages had paths, e.g. #/issue/UIIN-123.
+function legacyPath(hash) {
+  const old = hash.replace(/^#\/?/, '');
+  let m;
+  if ((m = old.match(/^(?:issue|project)\/([^/]+)$/))) return `/browse/${m[1]}`;
+  if ((m = old.match(/^search\/(.+)$/))) return searchPath(searchJql(dec(m[1])));
+  return `/${old}`;
+}
 
 let renderCount = 0;
 
 async function route() {
-  const path = location.hash.replace(/^#\/?/, '');
-  if ((!status.configured || !me) && path !== 'settings') {
-    location.hash = '#/settings';
+  if (location.hash.startsWith('#/')) {
+    history.replaceState(null, '', legacyPath(location.hash));
+  }
+  const path = location.pathname;
+  if ((!status.configured || !me) && path !== '/settings') {
+    navigate('/settings', { replace: true });
     return;
   }
+  const found = findRoute(path);
+  if (found?.redirect) {
+    navigate(found.redirect(path.match(found.re)), { replace: true });
+    return;
+  }
+  if (found && !found.query && location.search) history.replaceState(null, '', path);
   const n = ++renderCount;
-  app.classList.toggle('wide', path.startsWith('board/')); // boards use the full window width
-  const found = routes.find(([re]) => re.test(path));
+  app.classList.toggle('wide', Boolean(found?.wide)); // boards use the full window width
   app.replaceChildren(h('p', { class: 'muted' }, 'Loading…'));
   let content;
   let pageTitle;
   try {
-    content = found ? await found[1](...path.match(found[0]).slice(1)) : h('h1', {}, 'No such page');
+    content = found
+      ? await found.view(path.match(found.re), new URLSearchParams(location.search))
+      : h('section', {}, h('h1', {}, 'No such page'),
+        h('p', {}, 'Jirazilla has no page at this address. ',
+          h('a', { href: jiraLink(path + location.search), target: '_blank', rel: 'noopener noreferrer' }, 'Open it in Jira ↗')));
     // A view may name itself with a data-title attribute; otherwise its
     // main heading does.
     pageTitle = content.dataset.title || content.querySelector('h1')?.textContent || content.textContent;
@@ -1141,7 +1227,7 @@ function setupNav() {
     e.preventDefault();
     const q = searchInput.value.trim();
     if (!q) return;
-    location.hash = ISSUE_KEY.test(q) ? `#/issue/${q.toUpperCase()}` : `#/search/${enc(q)}`;
+    navigate(ISSUE_KEY.test(q) ? issuePath(q.toUpperCase()) : searchPath(searchJql(q)));
   });
 
   const projectInput = document.getElementById('project-input');
@@ -1157,17 +1243,20 @@ function setupNav() {
     if (!q) return;
     const list = await getProjects().catch(() => []);
     const p = list.find((x) => x.key.toLowerCase() === q) || list.find((x) => x.name.toLowerCase().includes(q));
-    location.hash = `#/project/${enc(p ? p.key : projectInput.value.trim().toUpperCase())}`;
+    navigate(projectPath(enc(p ? p.key : projectInput.value.trim().toUpperCase())));
     projectInput.value = '';
     projectInput.blur();
   });
+
+  document.addEventListener('click', followLinks);
+  window.addEventListener('popstate', route);
 }
 
 function updateUserArea() {
   const area = document.getElementById('user');
   area.replaceChildren(me
-    ? h('a', { href: '#/settings', title: 'Settings' }, person(me))
-    : h('a', { href: '#/settings' }, 'Sign in'));
+    ? h('a', { href: '/settings', title: 'Settings' }, person(me))
+    : h('a', { href: '/settings' }, 'Sign in'));
 }
 
 async function init() {
@@ -1180,7 +1269,6 @@ async function init() {
   }
   setupNav();
   updateUserArea();
-  window.addEventListener('hashchange', route);
   route();
 }
 

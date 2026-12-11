@@ -260,14 +260,34 @@ func TestEnvironmentOverridesSavedCredentials(t *testing.T) {
 	}
 }
 
-func TestBrowseRedirectsToIssue(t *testing.T) {
+func TestServesUIAtJiraPaths(t *testing.T) {
 	_, h, _ := newTestServer(t, &goodCreds)
-	rr := do(h, httptest.NewRequest("GET", "/browse/uiin-123", nil))
-	if rr.Code != http.StatusFound || rr.Header().Get("Location") != "/#/issue/UIIN-123" {
-		t.Errorf("got %d to %q", rr.Code, rr.Header().Get("Location"))
+	for _, path := range []string{"/browse/UIIN-123", "/browse/UIIN", "/issues/?jql=project%3DUIIN", "/jira/software/c/projects/UIIN/boards/42", "/settings"} {
+		rr := do(h, httptest.NewRequest("GET", path, nil))
+		body, _ := io.ReadAll(rr.Body)
+		if rr.Code != http.StatusOK || !strings.Contains(string(body), "<title>Jirazilla</title>") {
+			t.Errorf("GET %s = %d: %.100s", path, rr.Code, body)
+		}
 	}
-	if rr := do(h, httptest.NewRequest("GET", "/browse/not-a-key", nil)); rr.Code != http.StatusNotFound {
-		t.Errorf("non-key: status = %d, want 404", rr.Code)
+	rr := do(h, httptest.NewRequest("GET", "/app.js", nil))
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Header().Get("Content-Type"), "javascript") {
+		t.Errorf("GET /app.js = %d, %s", rr.Code, rr.Header().Get("Content-Type"))
+	}
+	if rr := do(h, httptest.NewRequest("GET", "/api/nothing", nil)); rr.Code != http.StatusNotFound {
+		t.Errorf("GET /api/nothing = %d, want 404", rr.Code)
+	}
+}
+
+func TestClassicBoardLinksRedirect(t *testing.T) {
+	_, h, _ := newTestServer(t, &goodCreds)
+	for path, want := range map[string]string{
+		"/secure/RapidBoard.jspa?rapidView=42&view=planning": "/board/42",
+		"/secure/RapidBoard.jspa":                            "/boards",
+	} {
+		rr := do(h, httptest.NewRequest("GET", path, nil))
+		if rr.Code != http.StatusFound || rr.Header().Get("Location") != want {
+			t.Errorf("GET %s = %d to %q, want %q", path, rr.Code, rr.Header().Get("Location"), want)
+		}
 	}
 }
 
