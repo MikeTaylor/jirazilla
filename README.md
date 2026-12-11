@@ -29,7 +29,8 @@ https://folio-org.atlassian.net/browse/UIIN-123
 This works for issues, projects,
 searches (`/issues/?jql=…`) and boards. To have the links in Jira's
 notification emails open in Jirazilla, a browser extension such as
-Redirector can do this for you, with a rule like this one:
+[Redirector](https://addons.mozilla.org/firefox/addon/redirector/)
+(by Einar Egilsson) can do this for you, with a rule like this one:
 
     Include pattern:  https://folio-org.atlassian.net/browse/*?atlOrigin=*
     Redirect to:      http://127.0.0.1:8765/browse/$1
