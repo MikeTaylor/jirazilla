@@ -153,7 +153,9 @@ function jiraHtml(html) {
   for (const a of div.querySelectorAll('a[href]')) {
     const href = local(a.getAttribute('href'));
     if (/^\/browse\/[A-Za-z][A-Za-z0-9_]*(?:-\d+)?(?:[?#].*)?$/.test(href)) {
-      a.setAttribute('href', href.replace(/[?#].*/, ''));
+      const url = new URL(href, location.origin);
+      const comment = url.searchParams.get('focusedCommentId');
+      a.setAttribute('href', url.pathname + (comment ? `?focusedCommentId=${enc(comment)}` : ''));
       continue;
     }
     if (href.startsWith('/') && !href.startsWith('/secure/') && !href.startsWith('/rest/')) {
@@ -420,7 +422,7 @@ function commentView(key, c) {
           // Keeps any restriction on who can see the comment.
           body: { body: markdownToADF(text.value, mentions.chosen), ...(full.visibility ? { visibility: full.visibility } : {}) },
         });
-        route();
+        navigate(commentLink(key, c.id), { replace: true });
       }),
     }, mentions.el, h('div', { class: 'row' },
       h('button', { type: 'submit', class: 'primary' }, 'Save'),
@@ -444,12 +446,15 @@ function commentView(key, c) {
   return h('div', { class: 'comment', id: `comment-${c.id}` },
     h('div', { class: 'comment-head' },
       person(c.author, 'Unknown'), ' ',
-      h('span', { class: 'muted', title: fmtDate(c.created) }, ago(c.created)),
+      h('a', { class: 'muted', href: commentLink(key, c.id), title: `${fmtDate(c.created)}: link to this comment` }, ago(c.created)),
       c.updated !== c.created && h('span', { class: 'muted', title: fmtDate(c.updated) }, ' (edited)'),
       mine && actions),
     messages,
     body);
 }
+
+// A link to a comment, in the form Jira uses.
+const commentLink = (key, id) => `${issuePath(key)}?focusedCommentId=${enc(id)}`;
 
 const commentPath = (key, id) => `/rest/api/3/issue/${enc(key)}/comment/${enc(id)}`;
 
@@ -463,8 +468,9 @@ function commentForm(key) {
   return h('form', {
     class: 'comment-form',
     onsubmit: submitting(async () => {
-      await api(`/rest/api/3/issue/${enc(key)}/comment`, { method: 'POST', body: { body: markdownToADF(text.value, mentions.chosen) } });
-      route();
+      const added = await api(`/rest/api/3/issue/${enc(key)}/comment`, { method: 'POST', body: { body: markdownToADF(text.value, mentions.chosen) } });
+      // Shows the issue again, at the new comment.
+      navigate(commentLink(key, added.id), { replace: true });
     }),
   }, mentions.el, h('div', {}, h('button', { type: 'submit' }, 'Comment')));
 }
@@ -1127,14 +1133,14 @@ const KEY = '[A-Za-z][A-Za-z0-9_]*';
 const dec = decodeURIComponent;
 
 // Each has a pattern for the path, and either view(match, query), giving the
-// page, or redirect(match), giving the path it is better known by. Only
-// those marked `query` use the URL's query, which is otherwise dropped (e.g.
-// the tracking parameter in links in Jira's emails).
+// page, or redirect(match), giving the path it is better known by. `query`
+// lists the parameters a page uses; others are dropped from the URL (e.g. the
+// tracking parameter in links in Jira's emails).
 const routes = [
   { re: /^\/$/, view: myIssues },
-  { re: new RegExp(`^/browse/(${KEY}-\\d+)/?$`), view: (m) => issueView(m[1].toUpperCase()) },
+  { re: new RegExp(`^/browse/(${KEY}-\\d+)/?$`), view: (m) => issueView(m[1].toUpperCase()), query: ['focusedCommentId'] },
   { re: new RegExp(`^/browse/(${KEY})/?$`), view: (m) => projectIssues(m[1].toUpperCase()) },
-  { re: /^\/issues\/?$/, view: (m, q) => (q.get('jql') ? search(q.get('jql')) : myIssues()), query: true },
+  { re: /^\/issues\/?$/, view: (m, q) => (q.get('jql') ? search(q.get('jql')) : myIssues()), query: ['jql'] },
   { re: /^\/jira\/software\/(?:c\/)?projects\/[^/]+\/boards\/(\d+)(?:\/.*)?$/, view: (m) => boardView(m[1]), wide: true },
   { re: /^\/board\/(\d+)$/, view: (m) => boardView(m[1]), wide: true },
   { re: /^\/jira\/(?:software|core|servicedesk)\/(?:c\/)?projects\/([^/]+)(?:\/.*)?$/, redirect: (m) => projectPath(m[1]) },
@@ -1167,6 +1173,12 @@ function followLinks(event) {
   // A link to a place within the current page.
   if (url.hash && url.pathname === location.pathname && url.search === location.search) return;
   event.preventDefault();
+  // A link to a comment on the issue already shown.
+  if (url.pathname === location.pathname && url.searchParams.has('focusedCommentId')) {
+    history.pushState(null, '', url.pathname + url.search);
+    focusComment();
+    return;
+  }
   navigate(url.pathname + url.search);
 }
 
@@ -1195,7 +1207,14 @@ async function route() {
     navigate(found.redirect(path.match(found.re)), { replace: true });
     return;
   }
-  if (found && !found.query && location.search) history.replaceState(null, '', path);
+  if (found && location.search) {
+    const params = new URLSearchParams(location.search);
+    const wanted = found.query || [];
+    if ([...params.keys()].some((k) => !wanted.includes(k))) {
+      const kept = new URLSearchParams([...params].filter(([k]) => wanted.includes(k)));
+      history.replaceState(null, '', `${path}${kept.toString() ? `?${kept}` : ''}${location.hash}`);
+    }
+  }
   const n = ++renderCount;
   app.classList.toggle('wide', Boolean(found?.wide)); // boards use the full window width
   app.replaceChildren(h('p', { class: 'muted' }, 'Loading…'));
@@ -1217,6 +1236,18 @@ async function route() {
   if (n !== renderCount) return; // the user has since moved on
   app.replaceChildren(content);
   document.title = pageTitle ? `${pageTitle} – Jirazilla` : 'Jirazilla';
+  focusComment();
+}
+
+// Scrolls to and highlights the comment that the URL names, if any, as Jira
+// does: "?focusedCommentId=123", or "#comment-123" in older links.
+function focusComment() {
+  const id = new URLSearchParams(location.search).get('focusedCommentId') ?? location.hash.match(/^#comment-(\d+)$/)?.[1];
+  for (const el of document.querySelectorAll('.comment.focused')) el.classList.remove('focused');
+  const el = id && document.getElementById(`comment-${id}`);
+  if (!el) return;
+  el.classList.add('focused');
+  el.scrollIntoView({ block: 'start' });
 }
 
 const ISSUE_KEY = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;

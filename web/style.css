@@ -170,6 +170,7 @@ button.add { padding: 0 8px; line-height: 20px; font-size: 16px; }
 .comment { border: 1px solid var(--border); border-radius: 6px; margin-bottom: 16px; }
 .comment-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; background: var(--bg-subtle); border-bottom: 1px solid var(--border); padding: 8px 12px; border-radius: 6px 6px 0 0; }
 .comment-actions { margin-left: auto; display: flex; gap: 12px; }
+.comment.focused { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); scroll-margin-top: 16px; }
 .comment-actions[hidden] { display: none; }
 button.link.danger { color: var(--error); }
 .comment-messages:not(:empty) { padding: 4px 12px; }
