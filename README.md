@@ -32,13 +32,14 @@ notification emails open in Jirazilla, a browser extension such as
 [Redirector](https://addons.mozilla.org/firefox/addon/redirector/)
 (by Einar Egilsson) can do this for you, with a rule like this one:
 
-    Include pattern:  https://folio-org.atlassian.net/jira/browse/*
+    Include pattern:  ^https://folio-org\.atlassian\.net/(?:jira/browse/|browse/(?=[^?#]+\?(?:.*&)?atlOrigin=))([^?#]+).*$
     Redirect to:      http://127.0.0.1:8765/browse/$1
-    Pattern type:     Wildcard
+    Pattern type:     Regular Expression
 
-The emails' links have the form `/jira/browse/UILDP-199`, while Jirazilla's
-own "Open in Jira" links use `/browse/UILDP-199`, so the rule only matches the
-former and Jirazilla's links still go to Jira.
+The emails' links have the form `/jira/browse/UILDP-199` or
+`/browse/UILDP-199?atlOrigin=…`, while Jirazilla's own "Open in Jira" links
+use a plain `/browse/UILDP-199`, so the rule only matches the former and
+Jirazilla's links still go to Jira. The query string is dropped.
 
 
 ## Running it
